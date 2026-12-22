@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="CariesVision 齲齒影像分析教學展示，支援咬翼片與全口環景片，從自動框選了解 ViT 分類和 LIME 解釋。">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4fGvcr0m8IHEqu8ThPoiIyOSisBk2xVwgsMSIsKcVRc='; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dGAhwnO2sqCXI/+3aJdGWaZUqWf+QAjiMXGjmQBRyFE='; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CariesVision ｜ 齲齒影像分析</title>
@@ -602,7 +602,7 @@ body:has(#welcome:not([hidden])):has(#analysis:not([hidden])) footer{display:non
       </article>
     </div>
     <article class="card panel discussion"><h2>限制與改進方向</h2>
-      <p>環景片先統一為 2048 × 1024，模型搜尋牙弓所在的中央範圍。牙弓偏移、不同設備或影像裁切都可能造成遺漏。X 光實驗以影像分組，沒有驗證病人是否完全獨立。</p>
+      <p>環景片測試使用 2048 × 1024 影像。較窄的環景片可按原比例縮放至高 1024 像素，另行搜尋中央牙弓區。窄幅影像的定位準確度尚未驗證。牙弓偏移、不同設備或影像裁切都可能造成遺漏。X 光實驗以影像分組，沒有驗證病人是否完全獨立。</p>
       <p>下一步可加入不同醫院的外部測試片，蒐集容易誤框的對照區，並比較多種尺度下的定位結果。LIME 解釋局部 ViT 分數，無法驗證定位框是否正確。</p></article>
   </section>
   <footer><span class="line"><i data-icon="shield"></i>影像僅在本機處理</span><span>僅供非商業教學展示，請勿用於醫療診斷。</span></footer>
@@ -632,7 +632,7 @@ body:has(#welcome:not([hidden])):has(#analysis:not([hidden])) footer{display:non
     <li><b>開始分析</b>　按下「開始分析」，程式會自動辨識片型、搜尋牙齒所在區域，並標出最多 6 個疑似區域。可以按 Esc 取消。</li>
     <li><b>查看區域</b>　點影像上的編號或清單，切換局部放大和 LIME 解釋。橘框是目前的區域，青色是其餘區域。按準星放大，按縮放比例回到全片。內建範例可開啟參考標註，粉紅十字代表資料集標記。</li>
     <li><b>匯出報告</b>　PNG 會包含完整影像和模型框，僅供對照的粉紅十字不會匯出。請留意隱私。按「重新選圖」可清除結果。</li>
-  </ol><p>環景片定位限於中央牙弓範圍。系統先比對整張影像的灰階分布、紋理與邊緣方向，差異過大就停止。這項篩檢可能誤擋牙片或放行其他圖片。模型分數只表示兩類的相對偏好。</p>
+  </ol><p>環景片支援寬高比 0.90 至 2.70，包含接近正方形的影像。系統比對灰階分布、紋理與邊緣方向，通過後才會搜尋中央牙弓區。這項篩檢可能誤擋牙片或放行其他圖片。模型分數只表示兩類的相對偏好。</p>
 </dialog>
 <dialog id="limeHelp"><div class="row"><h2><i data-icon="layers"></i>如何閱讀 LIME</h2><button class="plain close" aria-label="關閉"><i data-icon="close"></i></button></div>
   <p>程式將所選候選點附近的 224 × 224 影像分為 49 個局部色塊，使用 384 組遮罩，依序觀察遮住部分區域後齲齒分數如何變動。再用加權線性迴歸估計每個區域的影響。</p>
@@ -992,6 +992,18 @@ function filmNovelty(f,refs) {
   // Use the mean distance to the three closest films in each feature family.
   return [0,1,2].map(k=>d.map(row=>row[k]).sort((a,b)=>a-b).slice(0,3).reduce((a,b)=>a+b,0)/3);
 }
+const standardPanoMin={pano:1.52,opg:1.30};
+const compactPanoMin=.90;
+
+// Keep the original pitch in the vertical direction. The fully convolutional
+// locator accepts a variable number of 16-pixel columns, without side padding.
+function locatorForFilm(img,kind,locator){
+  const ratio=img.width/img.height;
+  if(kind==='bite'||ratio>=standardPanoMin[kind])return locator;
+  const width=Math.round(locator.height*ratio);
+  const cols=Math.min(locator.cols,Math.floor(width/16));
+  return {...locator,width,cols,ox:Math.floor((width-cols*16)/2),compact:true};
+}
 function checkFilm(img,profile,panoProfile,opgProfile){
   const c=document.createElement('canvas');
   c.width=c.height=128;
@@ -1015,12 +1027,18 @@ function checkFilm(img,profile,panoProfile,opgProfile){
     if(d.every(v=>v<=1))candidates.push([kind,d.reduce((a,b)=>a+b,0)+prior]);
   };
   if(ratio>=.8&&ratio<=1.85)inspect('bite',profile,Math.abs(ratio-1.26));
-  if(ratio>=1.52&&ratio<=2.7)inspect('pano',panoProfile,Math.abs(ratio-2.04));
-  if(opgProfile&&ratio>=1.30&&ratio<=2.7)inspect('opg',opgProfile,Math.abs(ratio-1.98)+.18);
+  if(ratio>=standardPanoMin.pano&&ratio<=2.7)inspect('pano',panoProfile,Math.abs(ratio-2.04));
+  if(opgProfile&&ratio>=standardPanoMin.opg&&ratio<=2.7)inspect('opg',opgProfile,Math.abs(ratio-1.98)+.18);
+  // Try the additional shapes only if the original rules found no match.
+  // Keep all three profile cutoffs and the color and contrast checks unchanged.
+  if(!candidates.length&&ratio>=compactPanoMin&&ratio<standardPanoMin.pano){
+    inspect('pano',panoProfile,Math.abs(ratio-2.04));
+    if(opgProfile&&ratio<standardPanoMin.opg)inspect('opg',opgProfile,Math.abs(ratio-1.98)+.18);
+  }
   if(!candidates.length)return '無法確認片型。請選擇完整、無標記的咬翼片或全口環景片，或使用內建範例。';
   return candidates.sort((a,b)=>a[1]-b[1])[0][0];
 }
-if(typeof module!=='undefined')module.exports={filmFeatures,filmNovelty,checkFilm};
+if(typeof module!=='undefined')module.exports={filmFeatures,filmNovelty,checkFilm,locatorForFilm};
 
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
@@ -1055,7 +1073,7 @@ $$('[data-dialog]').forEach(b=>b.onclick=()=>$('#'+b.dataset.dialog).showModal()
 $$('dialog:not(#processing)').forEach(d=>{d.querySelector('.close').onclick=()=>d.close();d.onclick=e=>{if(e.target===d && !d.matches(':hover')) d.close()}});
 const clamp=(x,l,h)=>Math.max(l,Math.min(h,x)),pct=x=>(100*x).toFixed(1)+'%';
 const data=JSON.parse($('#payload').textContent);
-const state={kind:null,reference:false,img:null,sample:-1,selected:-1,regions:[],zoom:1,mode:'boxes',result:null,opacity:.65,request:0,phase:'empty'};
+const state={kind:null,locator:null,reference:false,img:null,sample:-1,selected:-1,regions:[],zoom:1,mode:'boxes',result:null,opacity:.65,request:0,phase:'empty'};
 const engineURL=URL.createObjectURL(new Blob([$('#engine').textContent],{type:'text/javascript'}));
 let worker=null;
 const stage=$('#stage'),view=$('#view'),ctx=view.getContext('2d'),before=$('#before'),after=$('#after');
@@ -1074,7 +1092,7 @@ function save(blob,name){
   const url=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-const filmName=k=>k==='opg'?'環景片（Dental OPG）':k==='pano'?'全口環景片':'咬翼片';
+const filmName=k=>state.locator?.compact?'窄幅環景片':k==='opg'?'環景片（Dental OPG）':k==='pano'?'全口環景片':'咬翼片';
 const recordFor=kind=>kind==='opg'?{...data.films.pano,metrics:data.opg.after}:data.films[kind];
 function stats(){
   const metric=(label,v,note)=>'<article class="card panel metric"><h3>'+label+'</h3><strong>'+pct(v)+'</strong><p>'+note+'</p></article>';
@@ -1369,9 +1387,10 @@ function phase(next){
   $('#export').disabled=!done;
   $('#reference').hidden=!done||state.sample<0;
   const pano=state.kind==='pano'||state.kind==='opg';
-  const area=pano?'全口環景片的中央牙弓區':'咬翼片';
+  const area=pano?filmName(state.kind)+'的中央牙弓區':'咬翼片';
   $('#guide').textContent=done
     ?'已完成'+area+'分析。'+(state.regions.length?'點選編號可查看局部放大與 LIME 解釋。':'沒有符合門檻的候選區域。')
+    :state.locator?.compact?'將按原比例分析中央牙弓區。窄幅影像的定位準確度尚未驗證。'
     :pano?'已辨識為全口環景片。將搜尋中央牙弓範圍，邊緣區域可能遺漏。':'已辨識為咬翼片。按「開始分析」即可自動搜尋疑似齲齒區域。';
   $('#progressTitle').textContent=pano?'正在掃描中央牙弓區':'正在掃描全片';
 }
@@ -1384,7 +1403,7 @@ function clearImage(error=''){
   if($('#viewer').classList.contains('wide'))toggleWide();
   stopScan();state.request++;
   state.result=state.img=null;state.regions=[];state.selected=-1;
-  state.kind=null;state.reference=false;
+  state.kind=null;state.locator=null;state.reference=false;
   $('#reference').setAttribute('aria-pressed','false');$('#reference').textContent='顯示參考標註';
   state.sample=-1;state.zoom=1;state.mode='boxes';
   targets=[];
@@ -1466,7 +1485,9 @@ $('#submit').onclick=()=>{
   // Every submission is processed from the full raster, regardless of viewer zoom.
   job=setTimeout(()=>{
     try{
-      const c=document.createElement('canvas');const {weights,locator}=recordFor(state.kind);c.width=locator.width;c.height=locator.height;
+      const c=document.createElement('canvas');
+      const {weights}=recordFor(state.kind),locator=state.locator;
+      c.width=locator.width;c.height=locator.height;
       const context=c.getContext('2d');
       context.fillStyle='#000';context.fillRect(0,0,c.width,c.height);
       context.imageSmoothingQuality='high';context.drawImage(state.img,0,0,c.width,c.height);
@@ -1506,6 +1527,7 @@ async function load(url,sample,name){
     const kind=checkFilm(img,data.films.bite.profile,data.films.pano.profile,data.opg.profile);
     if(!['bite','pano','opg'].includes(kind))throw Error(kind);
     state.kind=kind;
+    state.locator=locatorForFilm(img,kind,recordFor(kind).locator);
     state.img=img;state.sample=sample;
     $('#dimensions').textContent=img.width+' × '+img.height+' px · '+filmName(kind);
 
@@ -1552,7 +1574,7 @@ function setMode(mode){
 $$('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 
 // Both modes reproject their reference raster to the original aspect ratio.
-const scanSpec=()=>recordFor(state.kind).locator;
+const scanSpec=()=>state.locator;
 $('#reference').onclick=()=>{
   if(state.phase!=='done'||state.sample<0)return;
   state.reference=!state.reference;
@@ -1709,7 +1731,8 @@ function report(){
   line('候選框只提示可能的位置，無法確定病灶邊界。模型可能誤判或漏判，請勿用於醫療診斷。',60,1064,27,ink,650);
   line((s.kind!=='bite'?'環景片僅搜尋中央牙弓區。':'')+'最多標出 6 處。定位與 ViT 分數分別反映位置及局部分類，皆無法當作罹病機率。',60,1115);
   const m=recordFor(s.kind).metrics;
-  line(m.films.length+' 張'+filmName(s.kind)+'的定位測試　·　定位精確率 '+pct(m.precision)+'　·　召回率 '+pct(m.recall),60,1167);
+  if(s.locator.compact)line('本片按原比例縮放。窄幅影像的定位準確度尚未驗證。',60,1167);
+  else line(m.films.length+' 張'+filmName(s.kind)+'的定位測試　·　定位精確率 '+pct(m.precision)+'　·　召回率 '+pct(m.recall),60,1167);
   if(s.sample>=0 && s.kind==='pano'){
     line('來源　Kohinoor 等人（2026） · PanoraDent V1 · 加上模型標記及解釋疊圖',60,1244,22);
     line('https://doi.org/10.17632/2w8ppb94s4.1   ·   CC BY 4.0   https://creativecommons.org/licenses/by/4.0/',60,1285,22);
